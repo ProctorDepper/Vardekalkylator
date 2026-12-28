@@ -94,6 +94,8 @@
   .warns{margin-top:12px;display:none}
   .warns div{font-size:12.5px;color:var(--amber);background:var(--amber-soft);border-radius:8px;padding:9px 11px;margin-top:6px}
   .warns div.r{color:var(--red);background:rgba(229,99,107,.12)}
+  .copybtn{margin-top:14px}
+  .copyout{width:100%;height:220px;margin-top:8px;display:none;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--fg);font-family:var(--mono);font-size:16px;padding:10px}
   .check{margin-top:12px;font-size:12px;color:var(--dim);border-top:1px solid var(--line);padding-top:10px}
 
   footer{margin-top:20px;font-size:11.5px;color:var(--dim);line-height:1.5}
@@ -218,6 +220,10 @@
     <div class="brow dimrow"><span>Gammal modell (v1), som jämförelse</span><b id="b7">—</b></div>
   </div>
 
+  <button class="btn copybtn" id="copyBtn" onclick="copyResult()">Kopiera resultat</button>
+  <div class="derived" id="copyStatus" role="status"></div>
+  <textarea class="copyout" id="copyOut" readonly aria-label="Resultat som text"></textarea>
+
   <div class="check">Innan köp: läs senaste rapporten. Leta efter engångsposter, förvärv eller avknoppning, split, alternativ redovisning och vd-byte. Lita inte på siffrorna förrän det är gjort.</div>
 </div>
 
@@ -239,7 +245,7 @@ const cur=()=>{const c=$('cur').value;return CUR_SYM[c]||c;};
 const money=x=>{const a=Math.abs(x),d=a<100?2:a<1000?1:0;return fmt(x,d)+' '+cur();};
 
 // Senaste hämtningen: ankare + metadata
-let fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null};
+let fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null,ticker:null,name:null};
 const INPUTS=['price','eps','pe','roe','payout','nd','cash'];
 
 async function fetchFundamentals(){
@@ -249,7 +255,7 @@ async function fetchFundamentals(){
   // Töm allt först, så att inget från förra aktien eller standardvärden ligger kvar
   INPUTS.forEach(id=>$(id).value='');
   $('norm').value=100;
-  fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null};
+  fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null,ticker:null,name:null};
   setMode('direct');
   st.textContent='Hämtar '+tk+' …';btn.disabled=true;
   try{
@@ -269,7 +275,8 @@ async function fetchFundamentals(){
       sel.value=c;}
     const fc=d.financial_currency?String(d.financial_currency).toUpperCase():null;
     fetched={epsTTM:ok(d.eps)?d.eps:null,epsAvg:ok(d.eps_avg)?d.eps_avg:null,epsYears:d.eps_years||0,
-             roeYears:d.roe_years||0,curMismatch:(fc&&d.currency&&fc!==String(d.currency).toUpperCase())?fc:null};
+             roeYears:d.roe_years||0,curMismatch:(fc&&d.currency&&fc!==String(d.currency).toUpperCase())?fc:null,
+             ticker:tk,name:d.name||null};
     let msg='Hämtat '+tk+(d.name?' ('+d.name+')':'')+(d.currency?' · '+d.currency:'');
     if(d.roe_years)msg+=' · ROE-snitt '+d.roe_years+' år';
     const miss=[];
@@ -483,6 +490,51 @@ function renderWarns(list){
   const box=$('warns');
   box.innerHTML=list.map(([t,red])=>'<div'+(red?' class="r"':'')+'>⚠ '+t+'</div>').join('');
   box.style.display=list.length?'block':'none';
+}
+
+// ---------- Export: resultatet som kort text ----------
+function resultText(){
+  const t=id=>$(id).textContent.trim();
+  const v=(id,suf)=>{const x=val(id);return x==null?'SAKNAS':fmt(x,2)+(suf||'');};
+  const tk=$('ticker').value.trim().toUpperCase();
+  const own=fetched.ticker&&(!tk||tk===fetched.ticker);
+  const head=own?fetched.ticker+(fetched.name?' ('+fetched.name+')':''):(tk||'Ingen ticker')+
+    (fetched.ticker?' (OBS: siffrorna hämtades för '+fetched.ticker+')':' (ifylld för hand)');
+  const L=['VÄRDERING · '+head,new Date().toLocaleString('sv-SE',{dateStyle:'short',timeStyle:'short'}),''];
+  L.push('RESULTAT');
+  L.push('Omdöme: '+t('verdict'));
+  L.push('Motiverat värde: '+t('fairV'));
+  L.push('Kurs: '+t('priceEcho'));
+  L.push('Säkerhetsmarginal: '+t('mosV')+' (krav '+$('krav').value+' %)');
+  L.push('Köpkurs vid kravet: '+t('buyV'));
+  if($('implied').style.display!=='none'&&t('implied'))L.push(t('implied').replace(/\s*\(räknad på din.*$/,''));
+  L.push('','INDATA');
+  if(mode==='direct')L.push('EPS: '+v('eps'));
+  else L.push('P/E: '+v('pe')+' (EPS härledd från kursen)');
+  L.push('Normalisering: '+t('normV')+' → '+t('epsNorm'));
+  if(fetched.epsTTM!=null)L.push('EPS senaste 12 mån: '+fmt(fetched.epsTTM)+(fetched.epsAvg!=null?' · snitt '+fetched.epsYears+' år: '+fmt(fetched.epsAvg):''));
+  L.push(t('roeLbl').replace(' (%)','')+': '+v('roe',' %'));
+  L.push('Utdelningsandel: '+v('payout',' %'));
+  L.push('Nettoskuld/EBITDA: '+v('nd'));
+  L.push('Överskottskassa per aktie: '+v('cash'));
+  L.push('Tillväxt g: '+t('gV')+($('comp').checked?' (compounder-undantag ikryssat)':''));
+  L.push('Avkastningskrav: '+t('reqTot')+' (bas '+t('reqV')+', skuld '+t('debtAdd')+')');
+  const w=[...$('warns').children].map(e=>e.textContent.trim());
+  if(w.length)L.push('','VARNINGAR',...w);
+  return L.join('\n').replace(/[\u00a0\u202f]/g,' ');
+}
+async function copyResult(){
+  const text=resultText(),st=$('copyStatus'),out=$('copyOut'),b=$('copyBtn');
+  let ok=false;
+  try{await navigator.clipboard.writeText(text);ok=true;}catch(e){}
+  if(ok){
+    out.style.display='none';st.textContent='Klart. Klistra in i chatten.';b.textContent='Kopierat ✓';
+    setTimeout(()=>{b.textContent='Kopiera resultat';st.textContent='';},2500);
+  }else{
+    out.value=text;out.style.display='block';out.focus();out.setSelectionRange(0,text.length);
+    try{ok=document.execCommand('copy');}catch(e){}
+    st.textContent=ok?'Klart. Klistra in i chatten.':'Kunde inte kopiera automatiskt. Markera texten nedan och kopiera.';
+  }
 }
 
 setMode('direct');
