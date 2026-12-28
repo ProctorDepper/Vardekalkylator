@@ -245,7 +245,9 @@ const cur=()=>{const c=$('cur').value;return CUR_SYM[c]||c;};
 const money=x=>{const a=Math.abs(x),d=a<100?2:a<1000?1:0;return fmt(x,d)+' '+cur();};
 
 // Senaste hämtningen: ankare + metadata
-let fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null,ticker:null,name:null};
+let fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null,curGuess:false,ticker:null,name:null};
+// Reserv när hämtningen saknar valuta: gå efter börsen i tickern
+const curFromTicker=tk=>{const m=tk.match(/\.([A-Z]+)$/);if(!m)return 'USD';return {ST:'SEK',HE:'EUR',OL:'NOK',CO:'DKK',DE:'EUR',PA:'EUR',AS:'EUR',BR:'EUR',MI:'EUR',MC:'EUR'}[m[1]]||null;};
 const INPUTS=['price','eps','pe','roe','payout','nd','cash'];
 
 async function fetchFundamentals(){
@@ -255,7 +257,8 @@ async function fetchFundamentals(){
   // Töm allt först, så att inget från förra aktien eller standardvärden ligger kvar
   INPUTS.forEach(id=>$(id).value='');
   $('norm').value=100;
-  fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null,ticker:null,name:null};
+  fetched={epsTTM:null,epsAvg:null,epsYears:0,roeYears:0,curMismatch:null,curGuess:false,ticker:null,name:null};
+  {const c0=curFromTicker(tk);if(c0)$('cur').value=c0;}   // aldrig förra aktiens valuta
   setMode('direct');
   st.textContent='Hämtar '+tk+' …';btn.disabled=true;
   try{
@@ -270,13 +273,14 @@ async function fetchFundamentals(){
     if(ok(d.payout))$('payout').value=d.payout;
     if(ok(d.nd_ebitda))$('nd').value=d.nd_ebitda;
     if(ok(d.net_cash_ps))$('cash').value=Math.max(d.net_cash_ps,0).toFixed(2);
-    if(d.currency){const c=String(d.currency).toUpperCase(),sel=$('cur');
+    const useCur=d.currency||curFromTicker(tk);
+    if(useCur){const c=String(useCur).toUpperCase(),sel=$('cur');
       if(![...sel.options].some(o=>o.value===c))sel.add(new Option(c,c));
       sel.value=c;}
     const fc=d.financial_currency?String(d.financial_currency).toUpperCase():null;
     fetched={epsTTM:ok(d.eps)?d.eps:null,epsAvg:ok(d.eps_avg)?d.eps_avg:null,epsYears:d.eps_years||0,
              roeYears:d.roe_years||0,curMismatch:(fc&&d.currency&&fc!==String(d.currency).toUpperCase())?fc:null,
-             ticker:tk,name:d.name||null};
+             curGuess:!d.currency,ticker:tk,name:d.name||null};
     let msg='Hämtat '+tk+(d.name?' ('+d.name+')':'')+(d.currency?' · '+d.currency:'');
     if(d.roe_years)msg+=' · ROE-snitt '+d.roe_years+' år';
     const miss=[];
@@ -285,6 +289,7 @@ async function fetchFundamentals(){
     if(!ok(d.roe_avg))miss.push('ROE');
     if(!ok(d.payout))miss.push('utdelningsandel');
     if(!ok(d.nd_ebitda))miss.push('nettoskuld/EBITDA');
+    if(!d.currency)miss.push('valuta (satt till '+$('cur').value+' efter tickern, kontrollera)');
     if(miss.length)msg+=' · SAKNAS: '+miss.join(', ')+' — fyll i manuellt';
     st.textContent=msg;
   }catch(e){
@@ -391,9 +396,13 @@ function calc(){
   }
 
   const res=$('verdict');
-  if(missing.length||epsRaw<=0){
+  const badPayout=payoutIn!=null&&payoutIn>100;
+  if(badPayout)$('payout').classList.add('missing');else $('payout').classList.remove('missing');
+  if(fetched.curGuess)warns.push(['Valutan saknades i hämtningen och är satt till '+$('cur').value+' efter tickern. Kontrollera att den stämmer.',false]);
+  if(missing.length||epsRaw<=0||badPayout){
     if(epsRaw!=null&&epsRaw<=0)warns.push(['Vinsten är noll eller negativ. Modellen fungerar inte för förlustbolag.',true]);
-    blank(missing.length?'OFULLSTÄNDIG: '+missing.join(', ').toUpperCase():'OFULLSTÄNDIG INDATA',price,krav);
+    if(badPayout)warns.push(['Utdelningsandelen är '+fmt(payoutIn,0)+' %. Mer än hela vinsten tyder ofta på split, extrautdelning eller tillfälligt låg vinst. Uträkningen är stoppad. Räkna ut andelen själv (utdelning ÷ vinst per aktie efter split) och skriv in den.',true]);
+    blank(missing.length?'OFULLSTÄNDIG: '+missing.join(', ').toUpperCase():(badPayout&&epsRaw>0?'KONTROLLERA UTDELNINGEN':'OFULLSTÄNDIG INDATA'),price,krav);
     renderWarns(warns);
     $('gV').textContent='—';$('reinvV').textContent='—';$('debtAdd').textContent='—';$('reqTot').textContent='—';
     $('roeTag').textContent='';$('compNote').textContent='';
